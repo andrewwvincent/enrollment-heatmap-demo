@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Boston School Location Analysis - Interactive</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+        }
+        
+        #map {
+            height: 100vh;
+            width: 100%;
+        }
+        
+        .info-panel {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            background: white;
+            padding: 15px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+            z-index: 1000;
+            min-width: 300px;
+            max-height: 80vh;
+            overflow-y: auto;
+        }
+        
+        .info-panel h3 {
+            margin: 0 0 15px 0;
+            color: #333;
+            font-size: 18px;
+        }
+        
+        .control-group {
+            margin-bottom: 15px;
+        }
+        
+        .control-group label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+            color: #555;
+        }
+        
+        .control-group select {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        
+        .tract-details {
+            margin-top: 15px;
+            padding-top: 15px;
+            border-top: 1px solid #eee;
+            font-size: 14px;
+        }
+        
+        .school-contribution {
+            margin: 8px 0;
+            padding: 8px;
+            background: #f8f9fa;
+            border-radius: 4px;
+            border-left: 4px solid #007bff;
+        }
+        
+        .school-name {
+            font-weight: bold;
+            color: #333;
+        }
+        
+        .contribution-details {
+            font-size: 12px;
+            color: #666;
+            margin-top: 4px;
+        }
+        
+        .total-score {
+            background: #e9ecef;
+            padding: 10px;
+            border-radius: 4px;
+            margin-top: 10px;
+            font-weight: bold;
+        }
+        
+        .legend {
+            margin-top: 15px;
+            padding-top: 15px;
+            border-top: 1px solid #eee;
+        }
+        
+        .legend-title {
+            font-weight: bold;
+            margin-bottom: 8px;
+            color: #555;
+        }
+        
+        .loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+            z-index: 2000;
+        }
+    </style>
+</head>
+<body>
+    <div id="loading" class="loading">Loading Boston analysis data...</div>
+    
+    <div id="map"></div>
+    
+    <div class="info-panel">
+        <h3>Boston School Analysis</h3>
+        
+        <div class="control-group">
+            <label for="tuition-select">Tuition Level:</label>
+            <select id="tuition-select">
+                <option value="20000">$20,000</option>
+                <option value="25000">$25,000</option>
+                <option value="30000">$30,000</option>
+                <option value="35000">$35,000</option>
+                <option value="40000">$40,000</option>
+                <option value="45000">$45,000</option>
+                <option value="50000" selected>$50,000</option>
+                <option value="55000">$55,000</option>
+                <option value="60000">$60,000</option>
+                <option value="65000">$65,000</option>
+                <option value="70000">$70,000</option>
+                <option value="75000">$75,000</option>
+            </select>
+        </div>
+        
+        <div class="legend">
+            <div class="legend-title">Enrollment Score Legend</div>
+            <div class="legend-scale" id="legend-scale"></div>
+            <div class="legend-labels" id="legend-labels"></div>
+            
+            <div style="margin-top: 15px;">
+                <div class="legend-title">Instructions</div>
+                <div style="font-size: 12px; color: #666;">
+                    • Click on a census tract to see school contributions<br>
+                    • School markers: Color = tuition, Size = enrollment<br>
+                    • Blue = low tuition, Red = high tuition<br>
+                    • Tract colors: Green = low scores, Red = high scores
+                </div>
+            </div>
+        </div>
+        
+        <div class="tract-details" id="tract-details">
+            <div>Click on a census tract to see enrollment score breakdown</div>
+        </div>
+    </div>
+
+    <script>
+        let map;
+        let geojsonLayer;
+        let schoolLayer;
+        let currentTuition = 50000;
+        let selectedTract = null;
+
+        // Boston-area school data
+        const schoolData = [
+            {name: "SACRED HEARTS SCHOOL", lat: 42.769117, lng: -71.075739, enrollment: 384, tuition: 6850, city: "BRADFORD"},
+            {name: "XAVERIAN BROTHERS HIGH SCHOOL", lat: 42.214895, lng: -71.196088, enrollment: 955, tuition: 26800, city: "WESTWOOD"},
+            {name: "ABUNDANT LIFE CHRISTIAN SCHOOL", lat: 42.556921, lng: -71.164625, enrollment: 127, tuition: 11000, city: "WILMINGTON"},
+            {name: "STRIAR HEBREW ACADEMY OF SHARON", lat: 42.115546, lng: -71.17383, enrollment: 55, tuition: 19215, city: "SHARON"},
+            {name: "ST JOSEPH SCHOOL", lat: 42.282484, lng: -71.234708, enrollment: 446, tuition: 12550, city: "NEEDHAM"},
+            {name: "MALDEN CATHOLIC HIGH SCHOOL", lat: 42.426982, lng: -71.0463, enrollment: 762, tuition: 20250, city: "MALDEN"},
+            {name: "IMMACULATE CONCEPTION NEWBURYPORT", lat: 42.809501, lng: -70.873735, enrollment: 201, tuition: 12450, city: "NEWBURYPORT"},
+            {name: "ST MARY'S SCHOOL", lat: 42.45323, lng: -71.068184, enrollment: 166, tuition: 6950, city: "MELROSE"},
+            {name: "ST MARY OF THE ASSUMPTION SCHOOL", lat: 42.3355952, lng: -71.1195826, enrollment: 140, tuition: 8190, city: "BROOKLINE"},
+            {name: "ST MICHAEL SCHOOL", lat: 42.65162, lng: -71.302101, enrollment: 220, tuition: 5850, city: "LOWELL"},
+            {name: "SOLOMON SCHECHTEE DAY SCHOOL", lat: 42.291692, lng: -71.188011, enrollment: 352, tuition: 39700, city: "NEWTON"},
+            {name: "ST JOHN PAUL LOWER MILLS", lat: 42.274399, lng: -71.067166, enrollment: 316, tuition: 5100, city: "DORCHESTER"},
+            {name: "FAYERWEATHER STREET SCHOOL", lat: 42.39138, lng: -71.154281, enrollment: 212, tuition: 30910, city: "CAMBRIDGE"},
+            {name: "COMMONWEALTH SCHOOL", lat: 42.35235, lng: -71.078151, enrollment: 148, tuition: 57525, city: "BOSTON"},
+            {name: "WINSOR SCHOOL", lat: 42.34092, lng: -71.107101, enrollment: 478, tuition: 59500, city: "BOSTON"},
+            {name: "SHADY HILL SCHOOL", lat: 42.371674, lng: -71.137733, enrollment: 502, tuition: 51000, city: "CAMBRIDGE"},
+            {name: "BOSTON COLLEGE HIGH SCHOOL", lat: 42.316156, lng: -71.046294, enrollment: 273, tuition: 24235, city: "DORCHESTER"},
+            {name: "CRISTO REY BOSTON HIGH SCHOOL", lat: 42.31214, lng: -71.054041, enrollment: 200, tuition: 2700, city: "DORCHESTER"},
+            {name: "EAST BOSTON CENTRAL CATHOLIC SCHOOL", lat: 42.371548, lng: -71.039936, enrollment: 139, tuition: 17700, city: "EAST BOSTON"},
+            {name: "SACRED HEART SCHOOL", lat: 42.464964, lng: -70.974132, enrollment: 136, tuition: 21100, city: "LYNN"},
+            {name: "FONTBONNE ACADEMY", lat: 42.26091, lng: -71.058621, enrollment: 232, tuition: 23500, city: "MILTON"}
+        ];
+
+        // Load actual Boston census tract data (geometry only)
+        let censusTracts = null;
+        let currentStats = {};
+        let tractScores = new Map(); // Cache calculated scores
+        
+        // Function to load GeoJSON data
+        async function loadCensusData() {
+            try {
+                const response = await fetch('boston_enrollment_tracts.geojson');
+                censusTracts = await response.json();
+                console.log('Loaded', censusTracts.features.length, 'census tracts');
+                return true;
+            } catch (error) {
+                console.error('Error loading census data:', error);
+                return false;
+            }
+        }
+
+        // Calculate enrollment score for a tract on-the-fly
+        function calculateTractScore(tractFeature, tuition) {
+            const cacheKey = `${tractFeature.properties.geoid}_${tuition}`;
+            
+            // Check cache first
+            if (tractScores.has(cacheKey)) {
+                return tractScores.get(cacheKey);
+            }
+            
+            const result = calculateSchoolContributions(tractFeature, tuition);
+            const score = result.totalScore;
+            
+            // Cache the result
+            tractScores.set(cacheKey, score);
+            
+            return score;
+        }
+
+        // Calculate statistics for current tuition level using on-the-fly calculations
+        function calculateStats() {
+            const values = censusTracts.features
+                .map(f => calculateTractScore(f, currentTuition))
+                .filter(v => v !== null && v !== undefined && !isNaN(v) && v > 0);
+            
+            if (values.length === 0) return { min: 0, max: 0, mean: 0 };
+            
+            values.sort((a, b) => a - b);
+            
+            return {
+                min: values[0],
+                max: values[values.length - 1],
+                mean: values.reduce((a, b) => a + b, 0) / values.length,
+                median: values[Math.floor(values.length / 2)],
+                q25: values[Math.floor(values.length * 0.25)],
+                q75: values[Math.floor(values.length * 0.75)]
+            };
+        }
+
+        // Get color for enrollment score with fixed absolute breakpoints
+        function getColor(score) {
+            // Fixed breakpoints for consistent coloring across tuition levels
+            if (score >= 5000) return '#ff0000';      // Red: 5000+
+            if (score >= 4000) return '#ff4000';      // Red-orange: 4000-4999
+            if (score >= 3000) return '#ff8000';      // Orange: 3000-3999
+            if (score >= 2500) return '#ffff00';      // Yellow: 2500-2999 (key breakpoint)
+            if (score >= 2000) return '#c0ff00';      // Yellow-green: 2000-2499
+            if (score >= 1500) return '#80ff00';      // Light green: 1500-1999
+            if (score >= 1000) return '#40ff00';      // Green: 1000-1499
+            if (score >= 500) return '#00ff00';       // Bright green: 500-999
+            if (score >= 250) return '#00ff40';       // Green-cyan: 250-499
+            if (score >= 100) return '#00ff80';       // Light cyan: 100-249
+            if (score >= 50) return '#00ffc0';        // Cyan: 50-99
+            return '#00ffff';                         // Light blue: 0-49
+        }
+
+        // Calculate distance between two points using Haversine formula
+        function calculateDistance(lat1, lng1, lat2, lng2) {
+            const R = 3959; // Earth's radius in miles
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLng = (lng2 - lng1) * Math.PI / 180;
+            const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                     Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                     Math.sin(dLng/2) * Math.sin(dLng/2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+            return R * c;
+        }
+
+        // Calculate distance scaling factor
+        function getDistanceScaling(distance) {
+            if (distance <= 5) return 1.0;
+            if (distance >= 20) return 0.0;
+            return 1.0 - ((distance - 5) / 15);
+        }
+
+        // Calculate tuition scaling factor
+        function getTuitionScaling(schoolTuition, proposedTuition) {
+            // If school tuition >= selected tuition, factor is 1.0
+            if (schoolTuition >= proposedTuition) return 1.0;
+            
+            // Calculate minimum threshold (25% of selected tuition)
+            const minTuition = proposedTuition * 0.25;
+            
+            // If school tuition <= 25% of selected tuition, factor is 0.0
+            if (schoolTuition <= minTuition) return 0.0;
+            
+            // Linear scaling between minTuition and proposedTuition
+            return (schoolTuition - minTuition) / (proposedTuition - minTuition);
+        }
+
+        // Calculate centroid of a polygon
+        function calculateCentroid(coordinates) {
+            let totalLat = 0;
+            let totalLng = 0;
+            let pointCount = 0;
+            
+            // Handle different coordinate structures
+            const coords = coordinates[0]; // Get the outer ring
+            
+            coords.forEach(coord => {
+                totalLng += coord[0];
+                totalLat += coord[1];
+                pointCount++;
+            });
+            
+            return {
+                lat: totalLat / pointCount,
+                lng: totalLng / pointCount
+            };
+        }
+
+        // Calculate school contributions to a census tract
+        function calculateSchoolContributions(tractFeature, proposedTuition) {
+            const centroid = calculateCentroid(tractFeature.geometry.coordinates);
+            const contributions = [];
+            let totalScore = 0;
+
+            schoolData.forEach(school => {
+                const distance = calculateDistance(centroid.lat, centroid.lng, school.lat, school.lng);
+                
+                if (distance <= 20) { // Only consider schools within 20 miles
+                    const distanceScaling = getDistanceScaling(distance);
+                    const tuitionScaling = getTuitionScaling(school.tuition, proposedTuition);
+                    const contribution = school.enrollment * distanceScaling * tuitionScaling;
+                    
+                    if (contribution > 0) {
+                        contributions.push({
+                            school: school,
+                            distance: distance,
+                            distanceScaling: distanceScaling,
+                            tuitionScaling: tuitionScaling,
+                            contribution: contribution
+                        });
+                        totalScore += contribution;
+                    }
+                }
+            });
+
+            // Sort by contribution (highest first)
+            contributions.sort((a, b) => b.contribution - a.contribution);
+            
+            return { contributions, totalScore };
+        }
+
+        // Get school marker color based on tuition
+        function getSchoolColor(tuition) {
+            const minTuition = Math.min(...schoolData.map(s => s.tuition));
+            const maxTuition = Math.max(...schoolData.map(s => s.tuition));
+            const normalized = (tuition - minTuition) / (maxTuition - minTuition);
+            
+            const red = Math.floor(255 * normalized);
+            const blue = Math.floor(255 * (1 - normalized));
+            return `rgb(${red}, 0, ${blue})`;
+        }
+
+        // Get school marker size based on enrollment
+        function getSchoolSize(enrollment) {
+            const minEnrollment = Math.min(...schoolData.map(s => s.enrollment));
+            const maxEnrollment = Math.max(...schoolData.map(s => s.enrollment));
+            const normalized = (enrollment - minEnrollment) / (maxEnrollment - minEnrollment);
+            
+            return 5 + (normalized * 15);
+        }
+
+        // Create school markers
+        function createSchoolMarkers() {
+            if (schoolLayer) {
+                map.removeLayer(schoolLayer);
+            }
+            
+            const markers = schoolData.map(school => {
+                const radius = Math.max(4, Math.sqrt(school.enrollment) / 2);
+                const marker = L.circleMarker([school.lat, school.lng], {
+                    radius: radius,
+                    fillColor: getSchoolColor(school.tuition),
+                    color: '#000',
+                    weight: 1,
+                    opacity: 1,
+                    fillOpacity: 0.8
+                }).bindPopup(`
+                    <div style="font-size: 14px; max-width: 250px;">
+                        <strong>${school.name}</strong><br>
+                        <strong>City:</strong> ${school.city}<br>
+                        <strong>Enrollment:</strong> ${school.enrollment}<br>
+                        <strong>Tuition:</strong> $${school.tuition.toLocaleString()}<br>
+                    </div>
+                `);
+                
+                return marker;
+            });
+            
+            schoolLayer = L.layerGroup(markers).addTo(map);
+        }
+
+        // Handle tract click
+        function onTractClick(e) {
+            const feature = e.target.feature;
+            const props = feature.properties;
+            
+            // Reset previous selection
+            if (selectedTract) {
+                selectedTract.setStyle({
+                    weight: 1,
+                    color: '#666',
+                    fillOpacity: 0.4
+                });
+            }
+            
+            // Highlight selected tract
+            e.target.setStyle({
+                weight: 3,
+                color: '#ff0000',
+                fillOpacity: 0.8
+            });
+            selectedTract = e.target;
+            
+            // Calculate school contributions
+            const result = calculateSchoolContributions(feature, currentTuition);
+            
+            // Display results (no need for "actual" score since we're calculating on-the-fly)
+            displayTractAnalysis(props.geoid, result, result.totalScore);
+        }
+
+        // Display tract analysis
+        function displayTractAnalysis(geoid, result, calculatedScore) {
+            const detailsDiv = document.getElementById('tract-details');
+            
+            let html = `
+                <div><strong>Census Tract:</strong> ${geoid}</div>
+                <div><strong>Tuition Level:</strong> $${currentTuition.toLocaleString()}</div>
+                <div class="total-score">
+                    <div>Enrollment Score: ${calculatedScore.toFixed(1)}</div>
+                </div>
+                <div style="margin-top: 15px;"><strong>School Contributions:</strong></div>
+            `;
+            
+            if (result.contributions.length === 0) {
+                html += '<div style="color: #666; font-style: italic;">No schools contribute to this tract at this tuition level.</div>';
+            } else {
+                result.contributions.forEach(contrib => {
+                    const percentage = (contrib.contribution / result.totalScore * 100).toFixed(1);
+                    html += `
+                        <div class="school-contribution">
+                            <div class="school-name">${contrib.school.name}</div>
+                            <div class="contribution-details">
+                                Contribution: ${contrib.contribution.toFixed(1)} (${percentage}%)<br>
+                                Distance: ${contrib.distance.toFixed(1)} miles<br>
+                                Distance Factor: ${contrib.distanceScaling.toFixed(2)}<br>
+                                Tuition Factor: ${contrib.tuitionScaling.toFixed(2)} (School: $${contrib.school.tuition.toLocaleString()}, Selected: $${currentTuition.toLocaleString()})<br>
+                                Base Enrollment: ${contrib.school.enrollment}
+                            </div>
+                        </div>
+                    `;
+                });
+            }
+            
+            detailsDiv.innerHTML = html;
+        }
+
+        // Style census tracts based on calculated enrollment scores
+        function tractStyle(feature) {
+            const calculatedScore = calculateTractScore(feature, currentTuition);
+            return {
+                fillColor: getColor(calculatedScore),
+                weight: 1,
+                opacity: 0.8,
+                color: '#666',
+                fillOpacity: 0.4
+            };
+        }
+
+        // Add event listeners to tracts
+        function onEachTract(feature, layer) {
+            layer.on({
+                click: onTractClick,
+                mouseover: function(e) {
+                    if (e.target !== selectedTract) {
+                        e.target.setStyle({
+                            weight: 2,
+                            color: '#333',
+                            fillOpacity: 0.6
+                        });
+                    }
+                },
+                mouseout: function(e) {
+                    if (e.target !== selectedTract) {
+                        e.target.setStyle({
+                            weight: 1,
+                            color: '#666',
+                            fillOpacity: 0.4
+                        });
+                    }
+                }
+            });
+        }
+
+        // Update legend with fixed color scale
+        function updateLegend() {
+            const legend = document.getElementById('legend');
+            if (!legend) return;
+            
+            legend.innerHTML = `
+                <h4>Enrollment Score</h4>
+                <div class="legend-item">
+                    <span class="legend-color" style="background: #ff0000;"></span>
+                    <span>5000+ (Excellent)</span>
+                </div>
+                <div class="legend-item">
+                    <span class="legend-color" style="background: #ff8000;"></span>
+                    <span>3000-4999 (Very Good)</span>
+                </div>
+                <div class="legend-item">
+                    <span class="legend-color" style="background: #ffff00;"></span>
+                    <span>2500-2999 (Good)</span>
+                </div>
+                <div class="legend-item">
+                    <span class="legend-color" style="background: #80ff00;"></span>
+                    <span>1500-2499 (Fair)</span>
+                </div>
+                <div class="legend-item">
+                    <span class="legend-color" style="background: #00ff00;"></span>
+                    <span>500-1499 (Moderate)</span>
+                </div>
+                <div class="legend-item">
+                    <span class="legend-color" style="background: #00ffff;"></span>
+                    <span>0-499 (Low)</span>
+                </div>
+            `;
+        }
+
+        // Initialize map
+        function initMap() {
+            map = L.map('map').setView([42.3601, -71.0589], 10);
+            
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap contributors'
+            }).addTo(map);
+            
+            // Calculate initial statistics
+            currentStats = calculateStats();
+            
+            // Add census tracts
+            geojsonLayer = L.geoJSON(censusTracts, {
+                style: tractStyle,
+                onEachFeature: onEachTract
+            }).addTo(map);
+            
+            // Add school markers
+            createSchoolMarkers();
+            
+            // Ensure school markers stay on top after initial load
+            if (schoolLayer) {
+                schoolLayer.eachLayer(function(marker) {
+                    marker.bringToFront();
+                });
+            }
+            
+            // Update legend
+            updateLegend();
+            
+            // Fit map to data
+            map.fitBounds(geojsonLayer.getBounds());
+        }
+
+        // Initialize everything
+        async function init() {
+            // Load census data first
+            const dataLoaded = await loadCensusData();
+            
+            if (!dataLoaded) {
+                document.getElementById('loading').innerHTML = 'Error loading census tract data. Please ensure boston_enrollment_tracts.geojson is in the same directory.';
+                return;
+            }
+            
+            document.getElementById('loading').style.display = 'none';
+            initMap();
+            
+            // Add tuition level change listener
+            document.getElementById('tuition-select').addEventListener('change', function() {
+                currentTuition = parseInt(this.value);
+                
+                // Clear cache when tuition changes
+                tractScores.clear();
+                
+                // Recalculate statistics and update map
+                currentStats = calculateStats();
+                
+                // Remove existing layer and recreate with new colors
+                if (geojsonLayer) {
+                    map.removeLayer(geojsonLayer);
+                }
+                
+                geojsonLayer = L.geoJSON(censusTracts, {
+                    style: tractStyle,
+                    onEachFeature: onEachTract
+                }).addTo(map);
+                
+                // Ensure school markers stay on top after tract layer recreation
+                if (schoolLayer) {
+                    schoolLayer.eachLayer(function(marker) {
+                        marker.bringToFront();
+                    });
+                }
+                
+                // Update legend with new color scale
+                updateLegend();
+                
+                // If a tract is selected, find it in the new layer and recalculate its contributions
+                if (selectedTract) {
+                    const selectedGeoid = selectedTract.feature.properties.geoid;
+                    
+                    // Find the corresponding feature in the new layer
+                    geojsonLayer.eachLayer(function(layer) {
+                        if (layer.feature.properties.geoid === selectedGeoid) {
+                            // Update the selectedTract reference to the new layer
+                            selectedTract = layer;
+                            
+                            // Apply selected styling
+                            layer.setStyle({
+                                weight: 3,
+                                color: '#ff0000',
+                                fillOpacity: 0.8
+                            });
+                            
+                            // Recalculate contributions with new tuition level
+                            const result = calculateSchoolContributions(layer.feature, currentTuition);
+                            displayTractAnalysis(layer.feature.properties.geoid, result, result.totalScore);
+                        }
+                    });
+                }
+            });
+        }
+
+        // Start the application
+        init();
+    </script>
+</body>
+</html>
